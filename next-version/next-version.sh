@@ -5,6 +5,8 @@ set -euo pipefail
 
 : "${BUMP:=patch}"
 : "${INITIAL:=}"
+: "${FILE:=}"
+: "${FIELD:=.version}"
 
 if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
   echo "::error::Check out with fetch-depth: 0 — the version comes from the tags."
@@ -28,6 +30,39 @@ else
   BASE=$PREVIOUS
 fi
 
+# With FILE, the version written there is the truth: released as written
+# when its tag is still free, so a minor or major bump is an edit to the
+# file. When its tag is taken (the usual case: the file still holds the
+# last release), it advances by BUMP like any other run. It never goes
+# below the newest tag.
+if [[ -n "$FILE" ]]; then
+  [[ -f "$FILE" ]] || { echo "::error::FILE $FILE does not exist."; exit 1; }
+  AUTHORED=$(jq -r "$FIELD // empty" "$FILE") || { echo "::error::Could not read $FIELD from $FILE."; exit 1; }
+  if [[ -n "$AUTHORED" ]]; then
+    if [[ ! "$AUTHORED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "::error::$FILE holds '$AUTHORED' at $FIELD, not a version such as 1.4.0."
+      exit 1
+    fi
+    NEWEST=$(printf '%s\n%s\n' "${PREVIOUS#v}" "$AUTHORED" | grep -v '^$' | sort -V | tail -n1)
+    if [[ "$NEWEST" == "$AUTHORED" ]] && ! git rev-parse --quiet --verify "refs/tags/v$AUTHORED" >/dev/null; then
+      {
+        echo "TAG=v$AUTHORED"
+        echo "VERSION=$AUTHORED"
+        echo "MAJOR=v${AUTHORED%%.*}"
+        echo "PREVIOUS=$PREVIOUS"
+        echo "AUTHORED=true"
+      } >> "${GITHUB_OUTPUT:-/dev/stdout}"
+      echo "Next version: v$AUTHORED, as written in $FILE (previous: ${PREVIOUS:-none})"
+      exit 0
+    fi
+    if [[ "$NEWEST" == "$AUTHORED" ]]; then
+      BASE=v$AUTHORED
+    else
+      echo "$FILE says $AUTHORED, below the newest tag $PREVIOUS; advancing from the tag."
+    fi
+  fi
+fi
+
 IFS=. read -r MAJOR MINOR PATCH <<< "${BASE#v}"
 case "$BUMP" in
   major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
@@ -45,5 +80,6 @@ VERSION=$MAJOR.$MINOR.$PATCH
   echo "VERSION=$VERSION"
   echo "MAJOR=v$MAJOR"
   echo "PREVIOUS=$PREVIOUS"
+  echo "AUTHORED=false"
 } >> "${GITHUB_OUTPUT:-/dev/stdout}"
 echo "Next version: v$VERSION (previous: ${PREVIOUS:-none})"

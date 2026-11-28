@@ -1,6 +1,9 @@
 # Next Version
 
-Works out the next `vX.Y.Z` from the repository's newest tag of that shape. Moving major tags (`v1`) and build tags (`v1.2.3+4`) are passed over. Needs `fetch-depth: 0`.
+Works out the next `vX.Y.Z`. Needs `fetch-depth: 0`.
+
+- **From the tags:** it advances the newest `vX.Y.Z` tag by `BUMP`. Moving major tags (`v1`) and build tags (`v1.2.3+4`) are passed over.
+- **From a file:** with `FILE`, the version written there is the truth. When its tag is still free it is released as written, so a minor or major bump is an edit to the file. When its tag is taken (the file still holds the last release), it advances by `BUMP`. It never goes below the newest tag.
 
 ```yaml
 steps:
@@ -21,10 +24,13 @@ steps:
 | --------- | -------------------------------------------------------------------------------------- | ------- |
 | `BUMP`    | `patch`, `minor` or `major`.                                                           | `patch` |
 | `INITIAL` | Where to start when there is no `vX.Y.Z` tag yet, e.g. `v0.0.0`. Unset: fail instead. | none    |
+| `FILE`    | A file holding the version, e.g. `package.json`.                                        | none    |
+| `FIELD`   | The jq expression for the version in `FILE`.                                           | `.version` |
 
 | Output     | Value                                                |
 | ---------- | ---------------------------------------------------- |
 | `TAG`      | The next tag, e.g. `v1.4.0`.                         |
 | `VERSION`  | The same without the `v`, e.g. `1.4.0`.              |
 | `MAJOR`    | Its major tag, e.g. `v1`.                            |
-| `PREVIOUS` | The tag it advanced from, empty when it used `INITIAL`. |
+| `PREVIOUS` | The newest tag before this one, empty when there was none. |
+| `AUTHORED` | `"true"` when the version was taken as written in `FILE`. |

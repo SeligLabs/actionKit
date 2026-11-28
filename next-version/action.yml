@@ -1,6 +1,6 @@
 name: Next Version
-description: Works out the next vX.Y.Z release from the repository's newest tag
-  of that shape, advancing the patch, minor or major part.
+description: Works out the next vX.Y.Z release, from a version file when it holds
+  a new one, otherwise by advancing the newest tag.
 author: Selig Labs, Inc <info@seliglabs.com>
 
 inputs:
@@ -15,6 +15,19 @@ inputs:
       Leave unset to fail instead.
     required: false
     default: ""
+
+  FILE:
+    description:
+      A file that holds the version, e.g. package.json. Its version is
+      released as written when its tag is still free; otherwise the run
+      advances by BUMP. Leave unset to work from the tags alone.
+    required: false
+    default: ""
+
+  FIELD:
+    description: The jq expression for the version in FILE.
+    required: false
+    default: .version
 
 outputs:
   TAG:
@@ -33,6 +46,10 @@ outputs:
     description: The tag it advanced from, or empty when it started from INITIAL.
     value: ${{ steps.next.outputs.PREVIOUS }}
 
+  AUTHORED:
+    description: '"true" when the version was taken as written in FILE.'
+    value: ${{ steps.next.outputs.AUTHORED }}
+
 runs:
   using: composite
   steps:
@@ -42,6 +59,8 @@ runs:
       env:
         BUMP: ${{ inputs.BUMP }}
         INITIAL: ${{ inputs.INITIAL }}
+        FILE: ${{ inputs.FILE }}
+        FIELD: ${{ inputs.FIELD }}
 
 branding:
   icon: hash
