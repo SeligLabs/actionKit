@@ -78,8 +78,11 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-
 
       # Schema extraction and typegen are entirely local — no Sanity API token
-      # needed. This fails if the committed types drift from the schema.
+      # needed. This fails if the committed types drift from the schema. A
+      # site without a Studio (apps/studio) has no schema and skips it; such
+      # a site also passes projects: '["web"]'.
       - name: Verify Sanity Types Are Fresh
+        if: hashFiles('apps/studio/package.json') != ''
         run: |
           pnpm --filter studio typegen
           git diff --exit-code packages/sanity-types/
