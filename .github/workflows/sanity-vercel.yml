@@ -159,9 +159,9 @@ jobs:
       group: version-${{ github.event.repository.default_branch }}
       cancel-in-progress: false
     outputs:
-      sha: ${{ steps.commit.outputs.sha }}
-      tag: ${{ steps.resolve.outputs.tag }}
-      bumped: ${{ steps.resolve.outputs.bumped }}
+      sha: ${{ steps.earlier.outputs.sha || steps.commit.outputs.sha }}
+      tag: ${{ steps.earlier.outputs.tag || steps.resolve.outputs.tag }}
+      bumped: ${{ steps.earlier.outputs.sha != '' && 'true' || steps.resolve.outputs.bumped }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -178,8 +178,33 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
 
+      # A re-run (Re-run all jobs) whose first attempt already pushed its
+      # release commit, the bot's chore(release) commit right on top of this
+      # run's commit, reuses it: the re-run deploys and tags that release
+      # instead of pushing a second one, which the branch would refuse.
+      - name: Find The Release Commit Of An Earlier Attempt
+        id: earlier
+        if: github.run_attempt != '1'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pattern='^chore\(release\): v[0-9]+\.[0-9]+\.[0-9]+ \[skip ci\]$'
+          while read -r commit; do
+            [[ -n "$commit" ]] || continue
+            if [[ "$(git rev-parse "$commit^")" == "$RUN_SHA" ]] \
+              && git log -1 --format=%s "$commit" | grep -qE "$pattern"; then
+              tag="$(git log -1 --format=%s "$commit" | sed -E 's/^chore\(release\): (v[^ ]+) .*/\1/')"
+              echo "sha=$commit" >> "$GITHUB_OUTPUT"
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "An earlier attempt already committed $tag ($commit): releasing that."
+            fi
+          done < <(git rev-list --first-parent "$RUN_SHA..origin/$BRANCH")
+
       - name: Resolve Version
         id: resolve
+        if: steps.earlier.outputs.sha == ''
         # pnpm 11+ installs dependencies before any `pnpm run` whose
         # node_modules is missing or stale. The bump script needs none.
         env:
@@ -209,6 +234,7 @@ jobs:
 
       - name: Commit Version Bump
         id: commit
+        if: steps.earlier.outputs.sha == ''
         env:
           TAG: ${{ steps.resolve.outputs.tag }}
           BUMPED: ${{ steps.resolve.outputs.bumped }}
