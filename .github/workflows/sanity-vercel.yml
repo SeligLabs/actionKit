@@ -14,9 +14,11 @@
 #
 # Infrastructure (opt-in: aws-role-arn and github-app-id) applies the site's
 # own infrastructure/ Terraform before the deploy, with no approval step: the
-# push to the default branch is the approval. It runs when a push changed
-# infrastructure/, and on every manual run (Run workflow). It signs in to
-# GitHub as the App, whose key it also reads from Parameter Store.
+# push to the default branch is the approval. It runs on every deploy (and
+# every manual run), so what Terraform copies into Vercel is refreshed from
+# Parameter Store each time, and a setting changed in a dashboard is put back.
+# It signs in to GitHub as the App, whose key it also reads from Parameter
+# Store.
 #
 # Each job restores the installed node_modules (pnpm-install), so `pnpm
 # install` only runs when the lockfile or Node version changes, and turbo's
@@ -251,35 +253,14 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      # A push that left infrastructure/ alone has nothing to apply. A manual
-      # run, or a push whose previous commit isn't known (a new branch, a
-      # force push), applies anyway.
-      - name: Check For Changes
-        id: changed
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ "$EVENT" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
-            && git diff --quiet "$BEFORE" HEAD -- infrastructure/; then
-            echo "apply=false" >> "$GITHUB_OUTPUT"
-            echo "- **Infrastructure:** unchanged since \`${BEFORE::7}\`; not applied." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "apply=true" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Setup Terraform
-        if: steps.changed.outputs.apply == 'true'
         uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: ${{ inputs.terraform-version }}
           terraform_wrapper: false
 
       - name: AWS Credentials
-        if: steps.changed.outputs.apply == 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn }}
@@ -288,7 +269,6 @@ jobs:
       # The Terraform (backend and provider) and tf.sh name the seliglabs
       # profile: give it these credentials.
       - name: Write The seliglabs Profile
-        if: steps.changed.outputs.apply == 'true'
         run: |
           aws configure set aws_access_key_id "$AWS_ACCESS_KEY_ID" --profile seliglabs
           aws configure set aws_secret_access_key "$AWS_SECRET_ACCESS_KEY" --profile seliglabs
@@ -299,7 +279,6 @@ jobs:
       # handed to the token steps (and only to them, as a step output).
       - name: GitHub App Key
         id: key
-        if: steps.changed.outputs.apply == 'true'
         env:
           PARAMETER: ${{ inputs.github-app-key-parameter }}
         run: |
@@ -316,7 +295,6 @@ jobs:
       # repository alone.
       - name: GitHub App Token
         id: app
-        if: steps.changed.outputs.apply == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ inputs.github-app-id }}
@@ -324,27 +302,25 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
 
-      # The modules come from the private SeligLabs/terraformKit: a second
-      # token, read-only and for that repository alone, for terraform init.
+      # The modules come from the private SeligLabs/terraformKit, whatever
+      # the site's owner: a second token, read-only and for that repository
+      # alone, for terraform init.
       - name: Module Token
         id: modules
-        if: steps.changed.outputs.apply == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ inputs.github-app-id }}
           private-key: ${{ steps.key.outputs.pem }}
-          owner: ${{ github.repository_owner }}
+          owner: SeligLabs
           repositories: terraformKit
           permission-contents: read
 
       - name: Terraform Apply
-        if: steps.changed.outputs.apply == 'true'
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
           MODULE_TOKEN: ${{ steps.modules.outputs.token }}
-          OWNER: ${{ github.repository_owner }}
         run: |
-          git config --global url."https://x-access-token:${MODULE_TOKEN}@github.com/${OWNER}/terraformKit".insteadOf "https://github.com/${OWNER}/terraformKit"
+          git config --global url."https://x-access-token:${MODULE_TOKEN}@github.com/SeligLabs/terraformKit".insteadOf "https://github.com/SeligLabs/terraformKit"
           bash infrastructure/scripts/tf.sh apply -auto-approve -no-color
 
   deploy:
