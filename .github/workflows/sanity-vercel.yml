@@ -6,13 +6,17 @@
 # Verify runs on every call. Version, deploy and release run only for a push
 # to the repository's default branch, and only when `release` is true.
 #
-# Infrastructure (opt-in: the caller passes infra-role-arn) applies the site's
+# Keys: with aws-role-arn and parameters, the deploy reads its keys (the
+# Sanity and Vercel tokens) from Parameter Store at run time with the site's
+# AWS role, so none is copied into GitHub and rotating one is a put. The
+# caller's job grants `id-token: write` for the role. Without them, it falls
+# back to the secrets the caller passes.
+#
+# Infrastructure (opt-in: aws-role-arn and github-app-id) applies the site's
 # own infrastructure/ Terraform before the deploy, with no approval step: the
 # push to the default branch is the approval. It runs when a push changed
-# infrastructure/, and on every manual run (Run workflow), which is how a
-# rotated key reaches GitHub and Vercel. The caller's job also grants
-# `id-token: write` (the AWS role). The GitHub App's key is read from
-# Parameter Store at run time, so rotating it touches no repository.
+# infrastructure/, and on every manual run (Run workflow). It signs in to
+# GitHub as the App, whose key it also reads from Parameter Store.
 #
 # Each job restores the installed node_modules (pnpm-install), so `pnpm
 # install` only runs when the lockfile or Node version changes, and turbo's
@@ -49,12 +53,25 @@ on:
           False runs verify alone, e.g. for a template repository.
         type: boolean
         default: true
-      infra-role-arn:
+      aws-role-arn:
         description:
-          The AWS role the Infrastructure job assumes to apply infrastructure/
-          (GitHubActionsSite-<repo>, made by SeligLabs/infra's
-          site_deploys), written out in the caller's deploy.yml. Empty skips
-          the job.
+          The site's AWS role (GitHubActionsSite-<repo>, made by
+          SeligLabs/infra's site_deploys), written out in the caller's
+          deploy.yml. The deploy reads `parameters` with it, and the
+          Infrastructure job applies infrastructure/ with it.
+        type: string
+        default: ""
+      infra-role-arn:
+        description: The old name of aws-role-arn, still accepted.
+        type: string
+        default: ""
+      parameters:
+        description:
+          JSON object, environment variable => Parameter Store name
+          (seliglabs account), for the deploy, e.g.
+          {"SANITY_AUTH_TOKEN":"/sanity/selig-labs-token","VERCEL_TOKEN":"/vercel/token"}.
+          Read with aws-role-arn; each value is masked, and replaces the
+          secret of the same name.
         type: string
         default: ""
       github-app-id:
@@ -219,7 +236,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     if: >-
-      inputs.release && inputs.infra-role-arn != '' &&
+      inputs.release && (inputs.aws-role-arn != '' || inputs.infra-role-arn != '') &&
+      inputs.github-app-id != '' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     timeout-minutes: 15
@@ -264,7 +282,7 @@ jobs:
         if: steps.changed.outputs.apply == 'true'
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ inputs.infra-role-arn }}
+          role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn }}
           aws-region: us-east-1
 
       # The Terraform (backend and provider) and tf.sh name the seliglabs
@@ -354,8 +372,47 @@ jobs:
       - name: Install
         uses: SeligLabs/actionKit/pnpm-install@v1
 
+      - name: AWS Credentials
+        if: inputs.parameters != '' && (inputs.aws-role-arn != '' || inputs.infra-role-arn != '')
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn }}
+          aws-region: us-east-1
+
+      # Each key, masked, into a file only the deploy step reads (not the
+      # job's environment, which every later step would see).
+      - name: Keys From Parameter Store
+        if: inputs.parameters != '' && (inputs.aws-role-arn != '' || inputs.infra-role-arn != '')
+        env:
+          PARAMETERS: ${{ inputs.parameters }}
+        run: |
+          set -euo pipefail
+          umask 077
+          file="$RUNNER_TEMP/parameters.env"
+          : >"$file"
+          while IFS=$'\t' read -r name parameter; do
+            if [[ ! "$name" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+              echo "::error::parameters: $name isn't an environment variable name"
+              exit 1
+            fi
+            value="$(aws ssm get-parameter --name "$parameter" --with-decryption --query Parameter.Value --output text)"
+            while IFS= read -r line; do
+              if [[ -n "$line" ]]; then echo "::add-mask::$line"; fi
+            done <<<"$value"
+            printf 'export %s=%q\n' "$name" "$value" >>"$file"
+            echo "$name from $parameter"
+          done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<<"$PARAMETERS")
+
       - name: Deploy Project
-        run: pnpm run deploy:prod
+        run: |
+          # The keys read above win over the secrets below; the AWS role
+          # itself isn't the deploy's business.
+          if [[ -f "$RUNNER_TEMP/parameters.env" ]]; then
+            . "$RUNNER_TEMP/parameters.env"
+            rm -f "$RUNNER_TEMP/parameters.env"
+          fi
+          unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+          pnpm run deploy:prod
         working-directory: ./apps/${{ matrix.project }}
         env:
           SANITY_AUTH_TOKEN: ${{ secrets.SANITY_AUTH_TOKEN }}
