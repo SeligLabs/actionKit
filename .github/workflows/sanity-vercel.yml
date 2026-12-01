@@ -6,13 +6,14 @@
 # Verify runs on every call. Version, deploy and release run only for a push
 # to the repository's default branch, and only when `release` is true.
 #
-# Keys: with aws-role-arn and parameters, the deploy reads its keys (the
-# Sanity and Vercel tokens) from Parameter Store at run time with the site's
-# AWS role, so none is copied into GitHub and rotating one is a put. The
-# caller's job grants `id-token: write` for the role. Without them, it falls
-# back to the secrets the caller passes.
+# Keys: with parameters, the deploy reads its keys (the Sanity and Vercel
+# tokens) from Parameter Store at run time with the site's AWS role, so none
+# is copied into GitHub and rotating one is a put. The role defaults to
+# GitHubActionsSite-<repository name> in the seliglabs account (SeligLabs/infra,
+# site_deploys); the caller's job grants `id-token: write` for it. A caller
+# with no role sets aws-role-arn to `none` and passes its keys as secrets.
 #
-# Infrastructure (opt-in: aws-role-arn and github-app-id) applies the site's
+# Infrastructure (on unless aws-role-arn is `none`) applies the site's
 # own infrastructure/ Terraform before the deploy, with no approval step: the
 # push to the default branch is the approval. It runs on every deploy (and
 # every manual run), so what Terraform copies into Vercel is refreshed from
@@ -57,12 +58,18 @@ on:
         default: true
       aws-role-arn:
         description:
-          The site's AWS role (GitHubActionsSite-<repo>, made by
-          SeligLabs/infra's site_deploys), written out in the caller's
-          deploy.yml. The deploy reads `parameters` with it, and the
-          Infrastructure job applies infrastructure/ with it.
+          The site's AWS role (made by SeligLabs/infra's site_deploys). Empty
+          means GitHubActionsSite-<repository name> in aws-account-id; set it
+          only for a role named otherwise, or to `none` for no role (no
+          Infrastructure job, keys from secrets). The deploy reads
+          `parameters` with it, and the Infrastructure job applies
+          infrastructure/ with it.
         type: string
         default: ""
+      aws-account-id:
+        description: The AWS account of the default role (seliglabs).
+        type: string
+        default: "792805132455"
       infra-role-arn:
         description: The old name of aws-role-arn, still accepted.
         type: string
@@ -79,9 +86,9 @@ on:
       github-app-id:
         description:
           The ID of the GitHub App the Infrastructure job signs in to GitHub
-          as (selig-labs-infra), written out in the caller's deploy.yml.
+          as (selig-labs-infra, installed on SeligLabs, shanecs and homeco-hq).
         type: string
-        default: ""
+        default: "5985752"
       github-app-key-parameter:
         description:
           The Parameter Store name (seliglabs account) holding that App's
@@ -264,8 +271,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     if: >-
-      inputs.release && (inputs.aws-role-arn != '' || inputs.infra-role-arn != '') &&
-      inputs.github-app-id != '' &&
+      inputs.release && inputs.aws-role-arn != 'none' && inputs.github-app-id != '' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     timeout-minutes: 15
@@ -289,7 +295,7 @@ jobs:
       - name: AWS Credentials
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn }}
+          role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn || format('arn:aws:iam::{0}:role/GitHubActionsSite-{1}', inputs.aws-account-id, github.event.repository.name) }}
           aws-region: us-east-1
 
       # The Terraform (backend and provider) and tf.sh name the seliglabs
@@ -375,16 +381,16 @@ jobs:
         uses: SeligLabs/actionKit/pnpm-install@v1
 
       - name: AWS Credentials
-        if: inputs.parameters != '' && (inputs.aws-role-arn != '' || inputs.infra-role-arn != '')
+        if: inputs.parameters != '' && inputs.aws-role-arn != 'none'
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn }}
+          role-to-assume: ${{ inputs.aws-role-arn || inputs.infra-role-arn || format('arn:aws:iam::{0}:role/GitHubActionsSite-{1}', inputs.aws-account-id, github.event.repository.name) }}
           aws-region: us-east-1
 
       # Each key, masked, into a file only the deploy step reads (not the
       # job's environment, which every later step would see).
       - name: Keys From Parameter Store
-        if: inputs.parameters != '' && (inputs.aws-role-arn != '' || inputs.infra-role-arn != '')
+        if: inputs.parameters != '' && inputs.aws-role-arn != 'none'
         env:
           PARAMETERS: ${{ inputs.parameters }}
         run: |
