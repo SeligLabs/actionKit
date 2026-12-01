@@ -6,6 +6,14 @@
 # Verify runs on every call. Version, deploy and release run only for a push
 # to the repository's default branch, and only when `release` is true.
 #
+# Infrastructure (opt-in: the caller passes infra-role-arn) applies the site's
+# own infrastructure/ Terraform before the deploy, with no approval step: the
+# push to the default branch is the approval. It runs when a push changed
+# infrastructure/, and on every manual run (Run workflow), which is how a
+# rotated key reaches GitHub and Vercel. The caller's job also grants
+# `id-token: write` (the AWS role). The GitHub App's key is read from
+# Parameter Store at run time, so rotating it touches no repository.
+#
 # Each job restores the installed node_modules (pnpm-install), so `pnpm
 # install` only runs when the lockfile or Node version changes, and turbo's
 # cache is kept between runs, so unchanged packages skip lint, type-check and
@@ -41,6 +49,30 @@ on:
           False runs verify alone, e.g. for a template repository.
         type: boolean
         default: true
+      infra-role-arn:
+        description:
+          The AWS role the Infrastructure job assumes to apply infrastructure/
+          (GitHubActionsSite-<repo>, made by SeligLabs/infra's
+          site_deploys), written out in the caller's deploy.yml. Empty skips
+          the job.
+        type: string
+        default: ""
+      github-app-id:
+        description:
+          The ID of the GitHub App the Infrastructure job signs in to GitHub
+          as (selig-labs-infra), written out in the caller's deploy.yml.
+        type: string
+        default: ""
+      github-app-key-parameter:
+        description:
+          The Parameter Store name (seliglabs account) holding that App's
+          private key, PEM. The site's AWS role may read it.
+        type: string
+        default: /github/terraform-app-private-key
+      terraform-version:
+        description: Terraform for the Infrastructure job, matching required_version.
+        type: string
+        default: ~1.17.0
     secrets:
       SANITY_AUTH_TOKEN:
         required: false
@@ -182,10 +214,130 @@ jobs:
 
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  infra:
+    name: Infrastructure
+    runs-on: ubuntu-latest
+    needs: verify
+    if: >-
+      inputs.release && inputs.infra-role-arn != '' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    timeout-minutes: 15
+    # No permissions block: the job inherits the caller's, which grants
+    # id-token: write when it opts in. Asking for it here would fail, at
+    # start-up, every caller that doesn't, even with the job skipped.
+    # One apply at a time per repository, never cancelled mid-apply.
+    concurrency:
+      group: infrastructure-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # A push that left infrastructure/ alone has nothing to apply. A manual
+      # run, or a push whose previous commit isn't known (a new branch, a
+      # force push), applies anyway.
+      - name: Check For Changes
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+            && git diff --quiet "$BEFORE" HEAD -- infrastructure/; then
+            echo "apply=false" >> "$GITHUB_OUTPUT"
+            echo "- **Infrastructure:** unchanged since \`${BEFORE::7}\`; not applied." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "apply=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Terraform
+        if: steps.changed.outputs.apply == 'true'
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+
+      - name: AWS Credentials
+        if: steps.changed.outputs.apply == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ inputs.infra-role-arn }}
+          aws-region: us-east-1
+
+      # The Terraform (backend and provider) and tf.sh name the seliglabs
+      # profile: give it these credentials.
+      - name: Write The seliglabs Profile
+        if: steps.changed.outputs.apply == 'true'
+        run: |
+          aws configure set aws_access_key_id "$AWS_ACCESS_KEY_ID" --profile seliglabs
+          aws configure set aws_secret_access_key "$AWS_SECRET_ACCESS_KEY" --profile seliglabs
+          aws configure set aws_session_token "$AWS_SESSION_TOKEN" --profile seliglabs
+          aws configure set region us-east-1 --profile seliglabs
+
+      # The App's key, from Parameter Store, masked line by line before it is
+      # handed to the token steps (and only to them, as a step output).
+      - name: GitHub App Key
+        id: key
+        if: steps.changed.outputs.apply == 'true'
+        env:
+          PARAMETER: ${{ inputs.github-app-key-parameter }}
+        run: |
+          set -euo pipefail
+          key="$(aws ssm get-parameter --name "$PARAMETER" --with-decryption --query Parameter.Value --output text)"
+          while IFS= read -r line; do
+            if [[ -n "$line" ]]; then echo "::add-mask::$line"; fi
+          done <<<"$key"
+          delimiter="KEY_$(openssl rand -hex 16)"
+          printf 'pem<<%s\n%s\n%s\n' "$delimiter" "$key" "$delimiter" >> "$GITHUB_OUTPUT"
+
+      # The repository's own settings, variables and secrets, which the
+      # workflow's token can't manage: a short-lived App token for this
+      # repository alone.
+      - name: GitHub App Token
+        id: app
+        if: steps.changed.outputs.apply == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.github-app-id }}
+          private-key: ${{ steps.key.outputs.pem }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      # The modules come from the private SeligLabs/terraformKit: a second
+      # token, read-only and for that repository alone, for terraform init.
+      - name: Module Token
+        id: modules
+        if: steps.changed.outputs.apply == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.github-app-id }}
+          private-key: ${{ steps.key.outputs.pem }}
+          owner: ${{ github.repository_owner }}
+          repositories: terraformKit
+          permission-contents: read
+
+      - name: Terraform Apply
+        if: steps.changed.outputs.apply == 'true'
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          MODULE_TOKEN: ${{ steps.modules.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          git config --global url."https://x-access-token:${MODULE_TOKEN}@github.com/${OWNER}/terraformKit".insteadOf "https://github.com/${OWNER}/terraformKit"
+          bash infrastructure/scripts/tf.sh apply -auto-approve -no-color
+
   deploy:
     name: Deploy ${{ matrix.project }}
     runs-on: ubuntu-latest
-    needs: version
+    needs: [version, infra]
+    # Infrastructure first when it runs; skipped (not opted in, or a manual
+    # run) it doesn't hold the deploy back. A failed apply does.
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.infra.result == 'success' || needs.infra.result == 'skipped')
     timeout-minutes: 20
     strategy:
       matrix:
@@ -215,6 +367,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [version, deploy]
+    # Spelled out: with Infrastructure skipped upstream, the default
+    # success() would skip this job too.
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs.deploy.result == 'success'
     permissions:
       contents: write
     steps:
