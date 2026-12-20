@@ -327,7 +327,7 @@ jobs:
       # repository alone.
       - name: GitHub App Token
         id: app
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ inputs.github-app-id }}
           private-key: ${{ steps.key.outputs.pem }}
@@ -339,7 +339,7 @@ jobs:
       # alone, for terraform init.
       - name: Module Token
         id: modules
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ inputs.github-app-id }}
           private-key: ${{ steps.key.outputs.pem }}
