@@ -50,7 +50,9 @@ jobs:
 
       # Nothing else stands between a push and every caller of v1.
       - name: Test Versioning
-        run: bash next-version/test.sh
+        run: |
+          bash next-version/test.sh
+          bash tag-release/test.sh
 
       # Full versions only: the moving major tags (v1) aren't releases. The
       # checked-out copy, so a change to next-version is exercised by its own
@@ -68,19 +70,10 @@ jobs:
         with:
           TAG: ${{ steps.version.outputs.TAG }}
           PREVIOUS_TAG: ${{ steps.version.outputs.PREVIOUS }}
+          MAJOR_TAG: "true"
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PROJECT_DESCRIPTION: >-
             a collection of reusable GitHub Actions and workflows (release
             notes, tagging and releases, cached pnpm installs, and a full
             Sanity + Vercel pipeline) used across several repositories, which
             pin them by major tag
-
-      - name: Move Major Tag
-        env:
-          MAJOR: ${{ steps.version.outputs.MAJOR }}
-          TAG: ${{ steps.version.outputs.TAG }}
-        run: |
-          set -euo pipefail
-          git tag -f "$MAJOR" "$TAG"
-          git push -f origin "refs/tags/$MAJOR"
-          echo "- **Callers:** \`@$MAJOR\` now runs \`$TAG\`." >> "$GITHUB_STEP_SUMMARY"

@@ -37,6 +37,7 @@ jobs:
 | `TITLE`               | The release title.                                                                                                               | No       | the tag               |
 | `PREVIOUS_TAG`        | The tag to write notes from, exclusive. Unset takes the newest other tag matching `TAG_PATTERN`, or the whole history.           | No       | `""`                  |
 | `TAG_PATTERN`         | Glob for the tags that count as releases when looking up `PREVIOUS_TAG`. Keep it narrow enough to skip hand-made or legacy tags. | No       | `v[0-9]*`             |
+| `MAJOR_TAG`           | `"true"` to then move the major tag (`v1` for `v1.4.2`) to this release, for callers that pin the major. Never moves it back.     | No       | `"false"`             |
 | `ANTHROPIC_API_KEY`   | An Anthropic API key, as a secret. Unset means GitHub's generated notes are used.                                                | No       | `""`                  |
 | `PROJECT_DESCRIPTION` | What the project is, in a few words, so the summary is written in the right register.                                            | No       | `a software project`  |
 | `MODEL`               | The Claude model to summarise with.                                                                                              | No       | `claude-opus-5-5`     |

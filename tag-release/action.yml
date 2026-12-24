@@ -28,6 +28,13 @@ inputs:
     required: false
     default: v[0-9]*
 
+  MAJOR_TAG:
+    description:
+      '"true" to then move the major tag (v1 for v1.4.2) to this release, for
+      callers that pin the major. Needs a vX.Y.Z tag.'
+    required: false
+    default: "false"
+
   ANTHROPIC_API_KEY:
     description: An Anthropic API key. Leave unset to use GitHub's generated notes.
     required: false
@@ -139,6 +146,14 @@ runs:
       run: |
         set -euo pipefail
         gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES_FILE"
+
+    # Last, so callers never get a release that failed part way.
+    - name: Move Major Tag
+      if: inputs.MAJOR_TAG == 'true'
+      shell: bash
+      env:
+        TAG: ${{ inputs.TAG }}
+      run: $GITHUB_ACTION_PATH/major-tag.sh
 
     - name: Summary
       id: finish
