@@ -1,7 +1,9 @@
 # Verify, version, deploy and release a Sanity + Next.js monorepo built on
 # SeligLabs/template-website: pnpm workspaces, apps/<project> each with a
 # `deploy:prod` script, Sanity types generated into packages/sanity-types, and
-# the version bumped by `pnpm version:patch`.
+# the version bumped by `pnpm version:patch` (or version:minor, version:major,
+# when a commit title since the last release says "[release minor]" or
+# "[release major]").
 #
 # Verify runs on every call. Version, deploy and release run only for a push
 # to the repository's default branch, and only when `release` is true.
@@ -175,7 +177,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Only to run `pnpm version:patch` below — this job installs no
+      # Only to run `pnpm version:<bump>` below — this job installs no
       # dependencies, and the bump script has none.
       - name: Setup Node
         uses: actions/setup-node@v7
@@ -209,6 +211,25 @@ jobs:
             fi
           done < <(git rev-list --first-parent "$RUN_SHA..origin/$BRANCH")
 
+      # The root version's own tag, not the newest one: a repository may carry
+      # legacy tags above it. None when that version is still to be released.
+      - name: Last Release
+        id: last
+        if: steps.earlier.outputs.sha == ''
+        run: |
+          set -euo pipefail
+          TAG="v$(node -p "require('./package.json').version")"
+          if git rev-parse --quiet --verify "refs/tags/$TAG" >/dev/null; then
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Which Bump
+        id: bump
+        if: steps.last.outputs.tag != ''
+        uses: SeligLabs/actionKit/release-bump@v1
+        with:
+          SINCE: ${{ steps.last.outputs.tag }}
+
       - name: Resolve Version
         id: resolve
         if: steps.earlier.outputs.sha == ''
@@ -216,6 +237,7 @@ jobs:
         # node_modules is missing or stale. The bump script needs none.
         env:
           pnpm_config_verify_deps_before_run: false
+          BUMP: ${{ steps.bump.outputs.BUMP || 'patch' }}
         run: |
           set -euo pipefail
 
@@ -223,14 +245,16 @@ jobs:
 
           # A version whose tag is still free was bumped deliberately (including
           # major and minor versions). Therefore take it as authored. Otherwise
-          # advance the patch through `pnpm version:patch`, the same entry point
-          # a developer uses, so there is one definition of a bump and the root
+          # advance it through `pnpm version:<bump>`, the same entry point a
+          # developer uses, so there is one definition of a bump and the root
           # version and every packages/* version move in lockstep. It loops rather
           # than bumping once so a deleted tag, or a version edited backwards,
-          # can not result in tagging a name that is already taken.
+          # can not result in tagging a name that is already taken; past the
+          # first step, by patches.
           BUMPED=false
           while git rev-parse "refs/tags/v$VERSION" >/dev/null 2>&1; do
-            pnpm version:patch
+            pnpm "version:$BUMP"
+            BUMP="patch"
             VERSION=$(node -p "require('./package.json').version")
             BUMPED=true
           done

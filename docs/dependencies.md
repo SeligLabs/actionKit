@@ -2,7 +2,7 @@
 
 Template: none
 Changes land by: push to main
-Checks: in `condition/` and in `read-json-file/`, `corepack yarn@1.22.22 install --frozen-lockfile && corepack yarn@1.22.22 build`, then `git diff --exit-code -- condition/dist read-json-file/dist`; `bash -n` and `shellcheck` on every shell script touched
+Checks: in `condition/` and in `read-json-file/`, `corepack yarn@1.22.22 install --frozen-lockfile && corepack yarn@1.22.22 build`, then `git diff --exit-code -- condition/dist read-json-file/dist`; `bash next-version/test.sh`; `bash -n` and `shellcheck` on every shell script touched
 
 ## Held back
 
@@ -11,7 +11,7 @@ Checks: in `condition/` and in `read-json-file/`, `corepack yarn@1.22.22 install
 
 ## Notes
 
-- There is no CI check, and a push to main is itself a release: unless it touches only `**.md`, `LICENSE`, `.gitignore` or `release.yml`, `release.yml` cuts the next patch and moves `v1`, which every caller runs. Test before committing; nothing stands between the push and the callers.
+- The only CI check is `next-version/test.sh`, which `release.yml` runs before it tags, and a push to main is itself a release: unless it touches only `**.md`, `LICENSE`, `.gitignore` or `release.yml`, `release.yml` cuts the next patch (or the minor or major a commit title asks for) and moves `v1`, which every caller runs. Test before committing; nothing else stands between the push and the callers.
 - `condition/` and `read-json-file/` have Yarn 1 lockfiles. Use `corepack yarn@1.22.22`, never a newer `yarn`, and commit the rebuilt `dist/index.js` whenever their dependencies move.
 - `invalidate-cloudfront/invalidate.sh` downloads jq at run time, so its pin (1.8.2) lives in the script: the version gate, the download URL and the name the binary is saved under, with the tool list in `invalidate-cloudfront/README.md`. Move all four together.
   - The gate is an exact match on `jq --version`, so the runner's own jq is used only when it is that very version. No hosted Ubuntu image has it yet (22.04 ships 1.6, 24.04 ships 1.7, 26.04 ships 1.8.1), so the download happens on every run.
@@ -27,3 +27,4 @@ Checks: in `condition/` and in `read-json-file/`, `corepack yarn@1.22.22 install
 - 2026-11-28: `sanity-vercel.yml` skips the Sanity type-freshness check when the repository has no `apps/studio`, so a site made without Sanity can use the pipeline with `projects: '["web"]'`.
 - 2026-11-28: `next-version` can take the version from a file (`FILE`, `FIELD`): released as written when its tag is free, advanced by `BUMP` when it is taken, never below the newest tag. Tested against a throwaway repository: tag taken, tag free, a lower version, a malformed one, none in the file, and no `FILE`.
 - 2026-12-20: routine: `@vercel/ncc` 0.45.0 → 0.45.1 in `condition/` and `read-json-file/`, `dist/` rebuilt; nothing else was behind in range. Major: `actions/create-github-app-token` v2 → v3 in `sanity-vercel.yml` (Node 24 runtime; inputs and outputs unchanged, `app-id` kept though deprecated).
+- 2026-12-24: `release-bump` reads `[release minor]` and `[release major]` from the titles of the commits since the last release; `next-version` uses it with `BUMP: auto` and gained a `BUMP` output, and `sanity-vercel.yml` picks its `version:*` script with it. `next-version/test.sh` covers both scripts against throwaway repositories.

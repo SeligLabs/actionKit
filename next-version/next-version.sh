@@ -51,6 +51,7 @@ if [[ -n "$FILE" ]]; then
         echo "MAJOR=v${AUTHORED%%.*}"
         echo "PREVIOUS=$PREVIOUS"
         echo "AUTHORED=true"
+        echo "BUMP="
       } >> "${GITHUB_OUTPUT:-/dev/stdout}"
       echo "Next version: v$AUTHORED, as written in $FILE (previous: ${PREVIOUS:-none})"
       exit 0
@@ -63,13 +64,18 @@ if [[ -n "$FILE" ]]; then
   fi
 fi
 
+# The commits since the last release say which part to advance.
+if [[ "$BUMP" == "auto" ]]; then
+  BUMP=$("$(dirname "${BASH_SOURCE[0]}")/../release-bump/release-bump.sh" "$PREVIOUS")
+fi
+
 IFS=. read -r MAJOR MINOR PATCH <<< "${BASE#v}"
 case "$BUMP" in
   major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
   minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
   patch) PATCH=$((PATCH + 1)) ;;
   *)
-    echo "::error::BUMP must be patch, minor or major, not '$BUMP'."
+    echo "::error::BUMP must be auto, patch, minor or major, not '$BUMP'."
     exit 1
     ;;
 esac
@@ -81,5 +87,6 @@ VERSION=$MAJOR.$MINOR.$PATCH
   echo "MAJOR=v$MAJOR"
   echo "PREVIOUS=$PREVIOUS"
   echo "AUTHORED=false"
+  echo "BUMP=$BUMP"
 } >> "${GITHUB_OUTPUT:-/dev/stdout}"
-echo "Next version: v$VERSION (previous: ${PREVIOUS:-none})"
+echo "Next version: v$VERSION, a $BUMP release (previous: ${PREVIOUS:-none})"

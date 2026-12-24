@@ -1,0 +1,33 @@
+name: Release Bump
+description: Reads which part of the version to advance from the titles of the
+  commits since the last release ("[release minor]", "[release major]").
+author: Selig Labs, Inc <info@seliglabs.com>
+
+inputs:
+  SINCE:
+    description:
+      The last release's tag, exclusive. Leave unset to read the whole history.
+    required: false
+    default: ""
+
+outputs:
+  BUMP:
+    description: patch, minor or major.
+    value: ${{ steps.bump.outputs.BUMP }}
+
+runs:
+  using: composite
+  steps:
+    - id: bump
+      shell: bash
+      run: |
+        set -euo pipefail
+        BUMP=$("$GITHUB_ACTION_PATH/release-bump.sh")
+        echo "BUMP=$BUMP" >> "$GITHUB_OUTPUT"
+        echo "The commits since ${SINCE:-the start} ask for a $BUMP release."
+      env:
+        SINCE: ${{ inputs.SINCE }}
+
+branding:
+  icon: chevrons-up
+  color: blue

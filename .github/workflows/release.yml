@@ -1,8 +1,10 @@
 # Releases this repository. Every push to main that changes an action or a
 # reusable workflow cuts the next patch (v1.1.0 -> v1.1.1), with notes from this
 # repository's own tag-release, then moves the major tag (v1) to it, which is
-# what callers pin. Run it by hand for a minor or major release; a major
-# release starts a new major tag (v2) and leaves v1 where it is.
+# what callers pin. "[release minor]" or "[release major]" in a commit's title
+# makes it a minor or major release instead (release-bump), as does running it
+# by hand with that bump; a major release starts a new major tag (v2) and
+# leaves v1 where it is.
 
 name: Release
 
@@ -22,10 +24,11 @@ on:
         description: Which part of the version to advance.
         type: choice
         options:
+          - auto
           - patch
           - minor
           - major
-        default: patch
+        default: auto
 
 # One release at a time, and never cancelled: each push gets its version.
 concurrency:
@@ -45,6 +48,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Nothing else stands between a push and every caller of v1.
+      - name: Test Versioning
+        run: bash next-version/test.sh
+
       # Full versions only: the moving major tags (v1) aren't releases. The
       # checked-out copy, so a change to next-version is exercised by its own
       # release.
@@ -52,7 +59,7 @@ jobs:
         id: version
         uses: ./next-version
         with:
-          BUMP: ${{ inputs.bump || 'patch' }}
+          BUMP: ${{ inputs.bump || 'auto' }}
 
       # The checked-out copy rather than @v1, so a change to tag-release is
       # exercised by its own release.

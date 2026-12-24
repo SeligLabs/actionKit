@@ -57,7 +57,7 @@ It also adds a short "Release" section to the job summary.
 [`.github/workflows/sanity-vercel.yml`](../.github/workflows/sanity-vercel.yml) is the full pipeline for monorepos built on SeligLabs/template-website, as a reusable workflow:
 
 1. **Verify:** checks the Sanity types are fresh, then runs lint, type-check and test in one parallel turbo run. turbo's cache is kept between runs, and PR runs are cancelled by a newer push.
-2. **Version:** keeps the root version if its tag is free, otherwise runs `pnpm version:patch` and commits the bump.
+2. **Version:** keeps the root version if its tag is free, otherwise runs `pnpm version:patch` and commits the bump. `[release minor]` or `[release major]` in the title of a commit since the last release runs `version:minor` or `version:major` instead ([`release-bump`](../release-bump)).
 3. **Deploy:** runs each app's `deploy:prod` in parallel.
 4. **Release:** runs this action.
 

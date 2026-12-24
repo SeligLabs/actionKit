@@ -5,7 +5,10 @@ author: Selig Labs, Inc <info@seliglabs.com>
 
 inputs:
   BUMP:
-    description: Which part to advance, patch, minor or major.
+    description:
+      Which part to advance, patch, minor or major. "auto" reads it from the
+      titles of the commits since the last release ("[release minor]",
+      "[release major]", otherwise patch).
     required: false
     default: patch
 
@@ -49,6 +52,11 @@ outputs:
   AUTHORED:
     description: '"true" when the version was taken as written in FILE.'
     value: ${{ steps.next.outputs.AUTHORED }}
+
+  BUMP:
+    description:
+      The part that was advanced, patch, minor or major. Empty when AUTHORED.
+    value: ${{ steps.next.outputs.BUMP }}
 
 runs:
   using: composite
